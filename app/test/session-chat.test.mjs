@@ -3904,6 +3904,20 @@ test('buildSessionRows routes bot role:"event" and kind:"event" to watch-event r
         content: [{ type: 'text', text: 'Silent raw event' }],
       },
     },
+    {
+      seq: 7,
+      time: now + 6000,
+      type: 'user/message',
+      data: {
+        turn: 7,
+        source: {
+          kind: 'bot',
+          role: 'update',
+          deferred: true,
+        },
+        content: [{ type: 'text', text: 'Profile updated' }],
+      },
+    },
   ]
   const rows = buildSessionRows({ ...emptyLog(), events }, { sessionId: 'chief', roster: { bots: [], rooms: [], byId: {}, roomsById: {}, exchangeTurns: {} } })
   const evRows = rows.filter(r => r.kind === 'event' && r.eventKind === 'watch-event')
@@ -3913,6 +3927,8 @@ test('buildSessionRows routes bot role:"event" and kind:"event" to watch-event r
   assert.equal(evRows[1].source.title, 'Reviewer finished')
   assert.equal(evRows[1].source.trust, 'internal')
   assert.equal(evRows.some(r => r.source.deferred === true || r.source.silent === true), false, 'deferred:true and silent:true events must never render in session-transcript')
+  const updateRows = rows.filter(r => r.kind === 'event' && r.eventKind === 'update')
+  assert.equal(updateRows.length, 1, 'deferred bot role:"update" profile notices must continue rendering in session-transcript')
 })
 
 test('#3325: transcript never hides streaming or committed assistant replies on a turn containing human user input even if exchangeTurns still lists that turn', () => {

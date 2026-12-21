@@ -167,13 +167,21 @@ export function publishWatchesPayload(payload) {
   const summary = payload?.summary && typeof payload.summary === 'object'
     ? payload.summary
     : computeSummary(watches)
+  let disabledUndo = state.disabledUndo
+  if (disabledUndo !== null) {
+    const matched = watches.find(item => item && item.id === disabledUndo.id)
+    if (!matched || matched.enabled === true || matched.status === 'active') {
+      clearUndoTimer()
+      disabledUndo = null
+    }
+  }
   emit({
     loaded: true,
     unavailable: false,
     watches,
     summary,
     error: '',
-    disabledUndo: state.disabledUndo,
+    disabledUndo,
   })
   return state
 }

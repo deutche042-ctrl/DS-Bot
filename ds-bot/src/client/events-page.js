@@ -956,11 +956,11 @@ function WatchRow({ watch, roster, actions, readOnly, onEdit }) {
     setError('')
     void Promise.resolve(actions.eventsWatchToggle(watch.id, nextEnabled)).then(
       (res) => {
-        if (!mountedRef.current) return
-        setBusy(false)
         if (res?.watch && getEventsSnapshot().watches.some(w => w.id === watch.id)) {
           upsertWatchInStore(res.watch)
         }
+        if (!mountedRef.current) return
+        setBusy(false)
       },
       (failure) => {
         if (!mountedRef.current) return
@@ -976,11 +976,11 @@ function WatchRow({ watch, roster, actions, readOnly, onEdit }) {
     setError('')
     void Promise.resolve(actions.eventsWatchResume(watch.id)).then(
       (res) => {
-        if (!mountedRef.current) return
-        setBusy(false)
         if (res?.watch && getEventsSnapshot().watches.some(w => w.id === watch.id)) {
           upsertWatchInStore(res.watch)
         }
+        if (!mountedRef.current) return
+        setBusy(false)
       },
       (failure) => {
         if (!mountedRef.current) return
@@ -998,11 +998,11 @@ function WatchRow({ watch, roster, actions, readOnly, onEdit }) {
     setFeedback(null)
     void Promise.resolve(actions.eventsWatchPoll(watch.id)).then(
       (res) => {
-        if (!mountedRef.current) return
-        setPolling(false)
         if (res?.watch && getEventsSnapshot().watches.some(w => w.id === watch.id)) {
           upsertWatchInStore(res.watch)
         }
+        if (!mountedRef.current) return
+        setPolling(false)
         if (res?.ok === false) {
           const detail = res.error ?? res.reason
           setError(detail ? hostText(String(detail)) : t('Check failed'))

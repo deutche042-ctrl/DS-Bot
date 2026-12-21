@@ -93127,13 +93127,21 @@ function publishWatchesPayload(payload) {
   unavailableActions = null;
   const watches = Array.isArray(payload?.watches) ? payload.watches : [];
   const summary = payload?.summary && typeof payload.summary === "object" ? payload.summary : computeSummary(watches);
+  let disabledUndo = state.disabledUndo;
+  if (disabledUndo !== null) {
+    const matched = watches.find((item) => item && item.id === disabledUndo.id);
+    if (!matched || matched.enabled === true || matched.status === "active") {
+      clearUndoTimer();
+      disabledUndo = null;
+    }
+  }
   emit({
     loaded: true,
     unavailable: false,
     watches,
     summary,
     error: "",
-    disabledUndo: state.disabledUndo
+    disabledUndo
   });
   return state;
 }
@@ -94361,11 +94369,11 @@ function WatchRow({ watch: watch2, roster, actions, readOnly, onEdit }) {
     setError("");
     void Promise.resolve(actions.eventsWatchToggle(watch2.id, nextEnabled)).then(
       (res) => {
-        if (!mountedRef.current) return;
-        setBusy(false);
         if (res?.watch && getEventsSnapshot().watches.some((w) => w.id === watch2.id)) {
           upsertWatchInStore(res.watch);
         }
+        if (!mountedRef.current) return;
+        setBusy(false);
       },
       (failure) => {
         if (!mountedRef.current) return;
@@ -94380,11 +94388,11 @@ function WatchRow({ watch: watch2, roster, actions, readOnly, onEdit }) {
     setError("");
     void Promise.resolve(actions.eventsWatchResume(watch2.id)).then(
       (res) => {
-        if (!mountedRef.current) return;
-        setBusy(false);
         if (res?.watch && getEventsSnapshot().watches.some((w) => w.id === watch2.id)) {
           upsertWatchInStore(res.watch);
         }
+        if (!mountedRef.current) return;
+        setBusy(false);
       },
       (failure) => {
         if (!mountedRef.current) return;
@@ -94401,11 +94409,11 @@ function WatchRow({ watch: watch2, roster, actions, readOnly, onEdit }) {
     setFeedback(null);
     void Promise.resolve(actions.eventsWatchPoll(watch2.id)).then(
       (res) => {
-        if (!mountedRef.current) return;
-        setPolling(false);
         if (res?.watch && getEventsSnapshot().watches.some((w) => w.id === watch2.id)) {
           upsertWatchInStore(res.watch);
         }
+        if (!mountedRef.current) return;
+        setPolling(false);
         if (res?.ok === false) {
           const detail = res.error ?? res.reason;
           setError(detail ? hostText(String(detail)) : t("Check failed"));
@@ -115782,7 +115790,7 @@ function WatchIslandPod({
       (res) => {
         releaseBusy(actionTargetKey, id);
         if (res?.watch) upsertWatchInStore(res.watch);
-        onSuccess?.(res);
+        onSuccess?.(res, actionTargetKey);
       },
       (failure) => {
         releaseBusy(actionTargetKey, id);
@@ -115804,14 +115812,14 @@ function WatchIslandPod({
     runAction(
       watch2.id,
       () => actions.eventsWatchToggle(watch2.id, false),
-      () => {
+      (_res, actionTargetKey) => {
         const entry = {
           id: watch2.id,
           name: watch2.name,
-          targetKey: targetKey || targetKeyOf(watch2.target)
+          targetKey: actionTargetKey || targetKeyOf(watch2.target)
         };
         setDisabledWatchUndo(entry);
-        if (!isControlledUndo) {
+        if (!isControlledUndo && targetKeyRef.current === actionTargetKey) {
           localUndoAbsentRef.current = { id: entry.id, absent: false };
           setLocalUndo(entry);
         }

@@ -187,7 +187,7 @@ export function WatchIslandPod({
       (res) => {
         releaseBusy(actionTargetKey, id)
         if (res?.watch) upsertWatchInStore(res.watch)
-        onSuccess?.(res)
+        onSuccess?.(res, actionTargetKey)
       },
       (failure) => {
         releaseBusy(actionTargetKey, id)
@@ -210,14 +210,14 @@ export function WatchIslandPod({
     runAction(
       watch.id,
       () => actions.eventsWatchToggle(watch.id, false),
-      () => {
+      (_res, actionTargetKey) => {
         const entry = {
           id: watch.id,
           name: watch.name,
-          targetKey: targetKey || targetKeyOf(watch.target),
+          targetKey: actionTargetKey || targetKeyOf(watch.target),
         }
         setDisabledWatchUndo(entry)
-        if (!isControlledUndo) {
+        if (!isControlledUndo && targetKeyRef.current === actionTargetKey) {
           localUndoAbsentRef.current = { id: entry.id, absent: false }
           setLocalUndo(entry)
         }

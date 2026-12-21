@@ -2369,3 +2369,163 @@ test('External event text cannot spoof [Internal Event] to downgrade trust, and 
   mod.clearDisabledWatchUndo()
   cleanup()
 })
+
+test('WatchRow unmount during in-flight toggle, resume, or poll still updates shared events-store without resurrecting deleted watches', async () => {
+  // 1) In-flight toggle resolves after Settings closes (WatchRow unmounts) -> store updates cleanly.
+  {
+    let resolveToggle = null
+    const actions = {
+      eventsWatchesList: async () => ({ watches: [SAMPLE_WATCHES[0]] }),
+      eventsWatchToggle: () => new Promise(resolve => { resolveToggle = resolve }),
+    }
+    const h = mountHarness(actions)
+    h.renderPage()
+    await flushMicrotasks()
+    const tree = h.renderPage()
+    const row = findAll(tree, n => n.props?.['data-watch-id'] === 'w-gh')[0]
+    findAll(row, n => n.props?.role === 'switch')[0].props.onClick()
+    // Unmount EventsPage / WatchRow before RPC settles (sets mountedRef.current = false).
+    h.cleanup()
+    resolveToggle({ watch: { ...SAMPLE_WATCHES[0], enabled: false, status: 'paused' } })
+    await flushMicrotasks()
+    const updated = h.mod.getEventsSnapshot().watches.find(w => w.id === 'w-gh')
+    assert.equal(updated?.enabled, false, 'unmounted toggle must still commit disabled state to events-store')
+    assert.equal(updated?.status, 'paused')
+  }
+
+  // 2) In-flight resume resolves after WatchRow unmounts -> store updates from paused/error to active.
+  {
+    let resolveResume = null
+    const actions = {
+      eventsWatchesList: async () => ({ watches: [SAMPLE_WATCHES[1]] }),
+      eventsWatchResume: () => new Promise(resolve => { resolveResume = resolve }),
+    }
+    const h = mountHarness(actions)
+    h.renderPage()
+    await flushMicrotasks()
+    const tree = h.renderPage()
+    const row = findAll(tree, n => n.props?.['data-watch-id'] === 'w-http')[0]
+    findAll(row, n => n.type === 'button' && textOf(n) === 'Resume')[0].props.onClick()
+    h.cleanup()
+    resolveResume({ watch: { ...SAMPLE_WATCHES[1], enabled: true, status: 'active', pauseReason: '' } })
+    await flushMicrotasks()
+    const updated = h.mod.getEventsSnapshot().watches.find(w => w.id === 'w-http')
+    assert.equal(updated?.status, 'active', 'unmounted resume must still commit active state to events-store')
+  }
+
+  // 3) In-flight poll resolves after WatchRow unmounts -> store updates hitCount/status, while deleted watches stay deleted.
+  {
+    let resolvePoll = null
+    const actions = {
+      eventsWatchesList: async () => ({ watches: [SAMPLE_WATCHES[0]] }),
+      eventsWatchPoll: () => new Promise(resolve => { resolvePoll = resolve }),
+    }
+    const h = mountHarness(actions)
+    h.renderPage()
+    await flushMicrotasks()
+    const tree = h.renderPage()
+    const row = findAll(tree, n => n.props?.['data-watch-id'] === 'w-gh')[0]
+    findAll(row, n => n.type === 'button' && n.props['aria-label'] === 'Check now')[0].props.onClick()
+    h.cleanup()
+    resolvePoll({ ok: true, emitted: 2, watch: { ...SAMPLE_WATCHES[0], hitCount: 99 } })
+    await flushMicrotasks()
+    assert.equal(h.mod.getEventsSnapshot().watches.find(w => w.id === 'w-gh')?.hitCount, 99, 'unmounted poll must still commit watch snapshot to events-store')
+  }
+
+  // 4) Unmounted toggle resolving AFTER external deletion still must NOT resurrect the deleted watch.
+  {
+    let resolveToggle = null
+    const actions = {
+      eventsWatchesList: async () => ({ watches: [SAMPLE_WATCHES[0]] }),
+      eventsWatchToggle: () => new Promise(resolve => { resolveToggle = resolve }),
+    }
+    const h = mountHarness(actions)
+    h.renderPage()
+    await flushMicrotasks()
+    const tree = h.renderPage()
+    const row = findAll(tree, n => n.props?.['data-watch-id'] === 'w-gh')[0]
+    findAll(row, n => n.props?.role === 'switch')[0].props.onClick()
+    h.cleanup()
+    h.mod.removeWatchFromStore('w-gh')
+    resolveToggle({ watch: { ...SAMPLE_WATCHES[0], enabled: false, status: 'paused' } })
+    await flushMicrotasks()
+    assert.equal(h.mod.getEventsSnapshot().watches.some(w => w.id === 'w-gh'), false, 'unmounted toggle must not resurrect a watch already removed from store')
+  }
+})
+
+test('publishWatchesPayload reconciles disabledUndo when watch is re-enabled or deleted externally, and uncontrolled WatchIslandPod guards late disableWatch across chat switch', async () => {
+  const { React, render, flushEffects, cleanup } = makeReact()
+  const mod = loadFromBundle(bundleCode, React)
+
+  // 1) publishWatchesPayload keeps disabledUndo while watch remains disabled, and clears it if re-enabled or deleted.
+  mod.resetEventsStore()
+  const disabledGh = { ...SAMPLE_WATCHES[0], enabled: false, status: 'paused' }
+  mod.publishWatchesPayload({ watches: [disabledGh] })
+  mod.setDisabledWatchUndo({ id: 'w-gh', name: 'PR #101 CI', targetKey: 'bot:chief' }, { ttlMs: 10_000 })
+  assert.equal(mod.getEventsSnapshot().disabledUndo?.id, 'w-gh')
+
+  mod.publishWatchesPayload({ watches: [disabledGh] })
+  assert.equal(mod.getEventsSnapshot().disabledUndo?.id, 'w-gh', 'disabledUndo must persist when watch is still disabled')
+
+  mod.publishWatchesPayload({ watches: [{ ...SAMPLE_WATCHES[0], enabled: true, status: 'active' }] })
+  assert.equal(mod.getEventsSnapshot().disabledUndo, null, 'publishWatchesPayload must clear stale disabledUndo once watch is active/enabled')
+
+  mod.setDisabledWatchUndo({ id: 'w-gh', name: 'PR #101 CI', targetKey: 'bot:chief' }, { ttlMs: 10_000 })
+  await mod.refreshWatches({ eventsWatchesList: async () => ({ watches: [] }) })
+  assert.equal(mod.getEventsSnapshot().disabledUndo, null, 'full refreshWatches must clear disabledUndo once watch is deleted externally')
+
+  // 2) Uncontrolled WatchIslandPod (undo prop omitted) must not leak late disableWatch localUndo into another chat after switching targetKey.
+  mod.resetEventsStore()
+  let resolveDisable = null
+  const islandActions = {
+    eventsWatchToggle: () => new Promise(resolve => { resolveDisable = resolve }),
+  }
+  const renderUncontrolled = (props) => {
+    const tree = render(React.createElement(mod.WatchIslandPod, {
+      roster: ROSTER,
+      actions: islandActions,
+      onToggle: () => {},
+      ...props,
+    }))
+    flushEffects()
+    return tree
+  }
+
+  const chatATree = renderUncontrolled({
+    watches: [SAMPLE_WATCHES[0]],
+    active: 1,
+    paused: 0,
+    errorCount: 0,
+    targetKey: 'bot:chief',
+    open: true,
+  })
+  findAll(chatATree, n => n.type === 'button' && n.props['aria-label'] === 'Disable watch')[0].props.onClick()
+
+  // Switch to Chat B (no watches) while Disable RPC is still in flight.
+  const chatBBefore = renderUncontrolled({
+    watches: [],
+    active: 0,
+    paused: 0,
+    errorCount: 0,
+    targetKey: 'bot:ops',
+    open: false,
+  })
+  assert.equal(chatBBefore, null)
+
+  // Late Disable RPC for Chat A resolves while viewing Chat B.
+  resolveDisable({ watch: { ...SAMPLE_WATCHES[0], enabled: false, status: 'paused' } })
+  await flushMicrotasks()
+  const chatBAfter = renderUncontrolled({
+    watches: [],
+    active: 0,
+    paused: 0,
+    errorCount: 0,
+    targetKey: 'bot:ops',
+    open: false,
+  })
+  assert.equal(chatBAfter, null, 'late disableWatch in uncontrolled WatchIslandPod must not leak Chat A localUndo into Chat B')
+  assert.equal(mod.getEventsSnapshot().disabledUndo?.targetKey, 'bot:chief', 'store disabledUndo remains scoped to original Chat A targetKey')
+
+  mod.clearDisabledWatchUndo()
+  cleanup()
+})
