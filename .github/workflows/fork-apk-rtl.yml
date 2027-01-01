@@ -1,0 +1,69 @@
+name: Fork Android build (RTL fix)
+
+# Fork-only helper: build an installable test APK for the RTL layout fix and
+# attach it to a pre-release so the phone can download it directly. Not part of
+# the upstream pull request.
+
+on:
+  push:
+    branches: [ci/apk-rtl-build]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            mobile/package-lock.json
+            link/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install the link packages
+        run: npm ci --no-fund --no-audit --prefix ../link
+      - name: Install the mobile packages
+        run: npm ci --no-fund --no-audit
+      - name: Typecheck and unit tests
+        run: |
+          npm run typecheck
+          npm test
+      - name: Prebuild the Android project
+        run: npx expo prebuild --platform android --no-install
+      - name: Check the manifest keeps the app left-to-right
+        run: |
+          grep -q 'android:supportsRtl="false"' android/app/src/main/AndroidManifest.xml
+          grep -n 'android:supportsRtl' android/app/src/main/AndroidManifest.xml
+      - name: Build the release APK (debug-signed)
+        run: |
+          cd android
+          ./gradlew assembleRelease --no-daemon --console=plain \
+            -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+      - name: Check the APK exists
+        run: |
+          ls -l android/app/build/outputs/apk/release/app-release.apk
+          sha256sum android/app/build/outputs/apk/release/app-release.apk
+      - name: Attach the APK to a pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="rtl-fix-apk-${{ github.run_number }}"
+          cp android/app/build/outputs/apk/release/app-release.apk ../DS-Bot-rtl-fix-debug-signed.apk
+          gh release create "$tag" ../DS-Bot-rtl-fix-debug-signed.apk \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --prerelease \
+            --title "RTL fix APK (build ${{ github.run_number }})" \
+            --notes "Test build of the mobile RTL fix (debug-signed; uninstall the existing DS Bot app before installing)."
